@@ -73,11 +73,13 @@ export async function GET(req: NextRequest, props: RouteParams) {
 
     const records = await prisma.chatMessage.findMany({
       where: { projectId: cleanProjectId },
-      orderBy: { createdAt: "asc" },
+      // Newest first so that `take` keeps the latest 100 messages
+      orderBy: { createdAt: "desc" },
       take: 100,
     });
 
-    const messages: RoomChatMessage[] = records.map((r) => ({
+    // Return them oldest first for display
+    const messages: RoomChatMessage[] = records.reverse().map((r) => ({
       id: r.id,
       projectId: r.projectId,
       senderId: r.senderId,

@@ -44,6 +44,8 @@ function sanitizeNodes(nodes: unknown[]): CanvasNode[] {
         status: n.data.status || "active",
         metadata: n.data.metadata || undefined,
       },
+      // Holds the dimensions set by the AI agent's resize operation
+      style: n.style || undefined,
     }));
 }
 
@@ -71,6 +73,7 @@ function sanitizeEdges(edges: unknown[]): CanvasEdge[] {
       type: e.type || "smoothstep",
       animated: typeof e.animated === "boolean" ? e.animated : true,
       style: e.style || { stroke: "#64748B", strokeWidth: 2 },
+      label: typeof e.label === "string" && e.label ? e.label : undefined,
     }));
 }
 

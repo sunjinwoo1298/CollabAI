@@ -1,13 +1,10 @@
+import "./env"; // Must stay first: loads .env files before other modules read them
 import http from "http";
 import { URL } from "url";
 import { WebSocketServer, WebSocket } from "ws";
-import dotenv from "dotenv";
 import { validateWsToken } from "./auth";
 import { CollaborativeRoom } from "./room";
 import { SERVER_ID } from "./redis";
-
-// Load environment variables from .env / .env.local if available
-dotenv.config();
 
 const PORT = parseInt(process.env.PORT || process.env.WS_PORT || "1234", 10);
 const HOST = process.env.HOST || "0.0.0.0";
