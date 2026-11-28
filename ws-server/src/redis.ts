@@ -30,6 +30,7 @@ export class RedisPubSubManager {
       onDocUpdate: (update: Uint8Array) => void;
       onAwarenessUpdate: (update: Uint8Array) => void;
       onChatMessage?: (message: RoomChatMessage) => void;
+      onReconnect?: () => Promise<void>;
     }
   >();
 
@@ -46,34 +47,40 @@ export class RedisPubSubManager {
 
   private initRedis(redisUrl: string) {
     try {
+      // Never stop retrying, so the server recovers from long Redis outages
+      const retryStrategy = (times: number) => Math.min(times * 200, 3000);
+
       this.pubClient = new Redis(redisUrl, {
         maxRetriesPerRequest: 3,
-        retryStrategy: (times) => {
-          if (times > 10) return null; // stop retrying after 10 attempts
-          return Math.min(times * 200, 3000);
-        },
+        retryStrategy,
       });
 
       this.subClient = new Redis(redisUrl, {
         maxRetriesPerRequest: 3,
-        retryStrategy: (times) => {
-          if (times > 10) return null;
-          return Math.min(times * 200, 3000);
-        },
+        retryStrategy,
+        autoResubscribe: false, // handleReady() subscribes the open rooms
       });
 
-      this.pubClient.on("connect", () => {
+      // Attach once: this listener stays in place across reconnects
+      this.setupSubscriber();
+
+      this.pubClient.on("ready", () => {
         this.isConnected = true;
         console.log(`[Redis] Publisher connected (Node ID: ${SERVER_ID})`);
+        this.handleReady();
+      });
+
+      this.pubClient.on("close", () => {
+        this.isConnected = false;
       });
 
       this.pubClient.on("error", (err) => {
         console.warn("[Redis] Publisher connection warning:", err.message);
       });
 
-      this.subClient.on("connect", () => {
+      this.subClient.on("ready", () => {
         console.log(`[Redis] Subscriber connected (Node ID: ${SERVER_ID})`);
-        this.setupSubscriber();
+        this.handleReady();
       });
 
       this.subClient.on("error", (err) => {
@@ -84,6 +91,27 @@ export class RedisPubSubManager {
         "[Redis] Failed to initialize Redis. Running in standalone mode.",
         err
       );
+    }
+  }
+
+  private isReady(): boolean {
+    return this.pubClient?.status === "ready" && this.subClient?.status === "ready";
+  }
+
+  /**
+   * Runs once both clients are ready, on first connection and after reconnects.
+   * Subscribes every open room and lets it catch up on what it missed.
+   */
+  private async handleReady() {
+    if (!this.isReady()) return;
+
+    for (const [roomId, callbacks] of this.roomCallbacks) {
+      try {
+        await this.subClient!.subscribe(`yjs:room:${roomId}`);
+        await callbacks.onReconnect?.();
+      } catch (err) {
+        console.warn(`[Redis] Failed to resync room ${roomId}:`, err);
+      }
     }
   }
 
@@ -127,11 +155,18 @@ export class RedisPubSubManager {
     roomId: string,
     onDocUpdate: (update: Uint8Array) => void,
     onAwarenessUpdate: (update: Uint8Array) => void,
-    onChatMessage?: (message: RoomChatMessage) => void
+    onChatMessage?: (message: RoomChatMessage) => void,
+    onReconnect?: () => Promise<void>
   ) {
-    this.roomCallbacks.set(roomId, { onDocUpdate, onAwarenessUpdate, onChatMessage });
+    this.roomCallbacks.set(roomId, {
+      onDocUpdate,
+      onAwarenessUpdate,
+      onChatMessage,
+      onReconnect,
+    });
 
-    if (this.subClient && this.isConnected) {
+    // If Redis is not ready yet, handleReady() subscribes this room later
+    if (this.subClient && this.isReady()) {
       try {
         await this.subClient.subscribe(`yjs:room:${roomId}`);
       } catch (err) {
@@ -146,7 +181,7 @@ export class RedisPubSubManager {
   public async unsubscribeFromRoom(roomId: string) {
     this.roomCallbacks.delete(roomId);
 
-    if (this.subClient && this.isConnected) {
+    if (this.subClient && this.isReady()) {
       try {
         await this.subClient.unsubscribe(`yjs:room:${roomId}`);
       } catch (err) {
@@ -171,8 +206,9 @@ export class RedisPubSubManager {
     };
 
     try {
-      await this.pubClient.publish(`yjs:room:${roomId}`, JSON.stringify(msg));
+      // Cache first: a server that is just subscribing then sees one or the other
       await this.cacheDocUpdate(roomId, base64Update);
+      await this.pubClient.publish(`yjs:room:${roomId}`, JSON.stringify(msg));
     } catch (err) {
       console.warn(`[Redis] Failed to publish doc update for ${roomId}:`, err);
     }

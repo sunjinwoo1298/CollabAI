@@ -222,8 +222,12 @@ export function useRoomChat({
             setMessages((prev) => mergeMessages(prev, valid.message!));
           }
 
-          // Authoritative send path: HTTP POST persists and broadcasts via Redis.
-          // Redundant WebSocket resend is removed to eliminate duplicate broadcasts and P2002 collisions.
+          // HTTP POST is the only path that persists. Then announce the saved ID over
+          // the WebSocket so the room delivers it live, with or without Redis. The
+          // server broadcasts its stored copy once and never writes it again.
+          if (provider) {
+            sendWsChatMessage(provider, cleanContent, confirmedMsg.id);
+          }
 
           return true;
         } else {

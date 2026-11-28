@@ -247,7 +247,7 @@ npm run test:unit
 
 ### Integration Tests
 
-`npm test` runs every suite, and the individual commands below run one each. They need a configured environment, and they **create and delete records in the database set by `DATABASE_URL`**, so use a development database.
+`npm test` runs every suite, and the individual commands below run one each. They need a configured environment (`test:design-logic` also needs the WebSocket server running), and they **create and delete records in the database set by `DATABASE_URL`**, so use a development database.
 
 ```bash
 npm test

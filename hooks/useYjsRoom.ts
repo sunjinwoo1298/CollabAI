@@ -36,6 +36,9 @@ export interface UseYjsRoomResult {
   updatePresence: (presence: Partial<UserPresence>) => void;
 }
 
+// Room tokens last 5 minutes; fetch a new one for reconnects after 4
+const TOKEN_REFRESH_AFTER_MS = 4 * 60 * 1000;
+
 export function useYjsRoom(projectId: string | null | undefined): UseYjsRoomResult {
   // Create / maintain single Y.Doc per projectId
   const doc = useMemo(() => new Y.Doc(), [projectId]);
@@ -198,6 +201,9 @@ export function useYjsRoom(projectId: string | null | undefined): UseYjsRoomResu
         // Ignore ping failures
       }
 
+      let tokenFetchedAt = Date.now();
+      let isRefreshingToken = false;
+
       // 2. Create exactly ONE fresh WebsocketProvider with newly minted JWT token (Invariant 1: projectId === roomId)
       const wsProvider = new WebsocketProvider(wsUrl, projectId, doc, {
         params: { token },
@@ -228,6 +234,45 @@ export function useYjsRoom(projectId: string | null | undefined): UseYjsRoomResu
         setProvider(wsProvider);
         setAwareness(wsProvider.awareness);
       }
+
+      // The provider reconnects by itself, reading `params` on each attempt. Tokens
+      // expire, so replace an old one or every later attempt would be rejected.
+      const refreshExpiringToken = async () => {
+        if (isRefreshingToken || Date.now() - tokenFetchedAt < TOKEN_REFRESH_AFTER_MS) {
+          return;
+        }
+        isRefreshingToken = true;
+        try {
+          const refreshed = await fetch("/api/ws-auth", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ projectId }),
+          });
+
+          // Ignore the reply if this provider was replaced while waiting
+          if (!isMountedRef.current || providerRef.current !== wsProvider) return;
+
+          if (refreshed.status === 401 || refreshed.status === 403) {
+            isUnauthorizedRef.current = true;
+            setConnectionState("unauthorized");
+            setIsServerWaking(false);
+            setError("Unauthorized access to this project room");
+            destroyCurrentProvider();
+            return;
+          }
+
+          if (refreshed.ok) {
+            const next: WsAuthResponse = await refreshed.json();
+            wsProvider.params = { token: next.token };
+            tokenFetchedAt = Date.now();
+          }
+        } catch (err) {
+          // The next closed connection tries again
+          console.warn("[useYjsRoom] Failed to refresh room token:", err);
+        } finally {
+          isRefreshingToken = false;
+        }
+      };
 
       // 3. Initial presence and user metadata configuration (Invariant 4: Ephemeral presence)
       if (data.user) {
@@ -264,9 +309,12 @@ export function useYjsRoom(projectId: string | null | undefined): UseYjsRoomResu
 
       // 5. Handle socket connection close
       wsProvider.on("connection-close", (event: CloseEvent | null) => {
-        if (!isMountedRef.current) return;
+        // Ignore closes caused by destroying this provider ourselves
+        if (!isMountedRef.current || providerRef.current !== wsProvider) return;
 
-        // If event is null, this is a local intentional disconnect/destroy -> DO NOT RECONNECT!
+        // Also runs when the event is null: the provider reconnects after those too
+        refreshExpiringToken();
+
         if (event === null) return;
 
         // Code 4403 or 403 denotes forbidden

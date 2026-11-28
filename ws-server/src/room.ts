@@ -60,6 +60,15 @@ export class CollaborativeRoom {
     }
   }
 
+  private broadcastChat(message: RoomChatMessage) {
+    this.recordBroadcast(message.id);
+
+    const encoder = encoding.createEncoder();
+    encoding.writeVarUint(encoder, MESSAGE_CHAT);
+    encoding.writeVarString(encoder, JSON.stringify(message));
+    this.broadcast(encoding.toUint8Array(encoder));
+  }
+
   constructor(roomId: string, onDestroy?: (roomId: string) => void) {
     this.roomId = roomId;
     this.onDestroyCallback = onDestroy;
@@ -76,18 +85,7 @@ export class CollaborativeRoom {
   }
 
   private async init() {
-    // 1. Attempt to restore active room state from Redis cache
-    const cachedState = await redisManager.getCachedDocState(this.roomId);
-    if (cachedState) {
-      try {
-        Y.applyUpdate(this.doc, cachedState, "redis-cache-restore");
-        console.log(`[Room ${this.roomId}] Restored active state from Redis cache`);
-      } catch (err) {
-        console.warn(`[Room ${this.roomId}] Failed to restore cached state:`, err);
-      }
-    }
-
-    // 2. Subscribe to cross-instance Redis Pub/Sub events
+    // 1. Subscribe to cross-instance Redis Pub/Sub events
     await redisManager.subscribeToRoom(
       this.roomId,
       (remoteUpdate) => {
@@ -120,15 +118,35 @@ export class CollaborativeRoom {
           if (this.recentBroadcastIds.has(valid.message.id)) {
             return;
           }
-          this.recordBroadcast(valid.message.id);
-
-          const encoder = encoding.createEncoder();
-          encoding.writeVarUint(encoder, MESSAGE_CHAT);
-          encoding.writeVarString(encoder, JSON.stringify(valid.message));
-          this.broadcast(encoding.toUint8Array(encoder));
+          this.broadcastChat(valid.message);
         }
-      }
+      },
+      () => this.syncWithRedis()
     );
+
+    // 2. Restore cached state (after subscribing, so no update falls in between)
+    await this.restoreFromCache();
+  }
+
+  private async restoreFromCache() {
+    try {
+      const cachedState = await redisManager.getCachedDocState(this.roomId);
+      if (cachedState) {
+        Y.applyUpdate(this.doc, cachedState, "redis-cache-restore");
+        console.log(`[Room ${this.roomId}] Restored active state from Redis cache`);
+      }
+    } catch (err) {
+      console.warn(`[Room ${this.roomId}] Failed to restore cached state:`, err);
+    }
+  }
+
+  /**
+   * Catches up after Redis (re)connects: loads what other servers cached, then
+   * shares this room's state, including edits made while Redis was unreachable.
+   */
+  private async syncWithRedis() {
+    await this.restoreFromCache();
+    await redisManager.publishDocUpdate(this.roomId, Y.encodeStateAsUpdate(this.doc));
   }
 
   private registerListeners() {
@@ -300,9 +318,23 @@ export class CollaborativeRoom {
             });
 
             if (existing) {
-              // Message was already persisted (e.g. via authoritative HTTP POST).
-              // Mark broadcast ID and suppress duplicate broadcast.
-              this.recordBroadcast(validation.message.id);
+              // Saved by the HTTP POST: announce the stored copy, never the client's
+              // version. Skip other rooms' messages, and check again because Redis
+              // may have delivered it while the database was being queried.
+              if (
+                existing.projectId === this.roomId &&
+                !this.recentBroadcastIds.has(existing.id)
+              ) {
+                this.broadcastChat({
+                  id: existing.id,
+                  projectId: existing.projectId,
+                  senderId: existing.senderId,
+                  sender: existing.sender,
+                  role: "user",
+                  content: existing.content,
+                  timestamp: existing.createdAt.toISOString(),
+                });
+              }
               break;
             }
 
@@ -320,13 +352,8 @@ export class CollaborativeRoom {
               update: {},
             });
 
-            this.recordBroadcast(validation.message.id);
-
             // 1. Broadcast to all clients in the room
-            const encoder = encoding.createEncoder();
-            encoding.writeVarUint(encoder, MESSAGE_CHAT);
-            encoding.writeVarString(encoder, JSON.stringify(validation.message));
-            this.broadcast(encoding.toUint8Array(encoder));
+            this.broadcastChat(validation.message);
 
             // 2. Publish to Redis for multi-instance fan-out
             redisManager.publishChatMessage(this.roomId, validation.message);

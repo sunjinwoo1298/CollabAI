@@ -146,6 +146,9 @@ export async function runDesignAgent(
         projectId,
       });
 
+      // The connection may have dropped while the model was planning
+      client.assertConnected();
+
       // 5. Validate & Apply Phase: Apply mutations in a single synchronous doc.transact()
       const mutationResult = applyDesignPlan({
         doc: client.doc,
@@ -156,12 +159,14 @@ export async function runDesignAgent(
         runId,
       });
 
-      // Report final completion status
+      // Report final completion status. The sidebar may post this text to chat
+      // before the run output arrives, so send the real summary (chat limit: 4000).
+      const finalSummary = plan.summary.slice(0, 4000);
       client.setAiAwareness({
         isThinking: false,
         thinking: false,
-        statusMessage: "Design updated successfully",
-        text: "Design updated successfully",
+        statusMessage: finalSummary,
+        text: finalSummary,
         status: "completed",
         cursor: null,
         runId,

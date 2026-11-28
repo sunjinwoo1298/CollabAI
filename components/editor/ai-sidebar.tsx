@@ -191,8 +191,9 @@ export function AiSidebar({
   useEffect(() => {
     if (!activeRunId) return;
 
-    // Check Trigger.dev run terminal state
-    if (run) {
+    // Check Trigger.dev run terminal state. Right after switching runs the hook
+    // can still return the previous one, so match the ID before using it.
+    if (run && run.id === activeRunId) {
       const isTerminalSuccess =
         run.isSuccess ||
         run.status === "COMPLETED";

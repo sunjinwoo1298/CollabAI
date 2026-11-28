@@ -3,7 +3,7 @@ import * as Y from "yjs";
 import { WebsocketProvider } from "y-websocket";
 import { signRoomToken } from "@/lib/room-jwt";
 import { prisma } from "@/lib/prisma";
-import { get, put } from "@vercel/blob";
+import { get } from "@vercel/blob";
 import { CanvasNode, CanvasEdge } from "@/types/canvas";
 
 export interface RoomClientOptions {
@@ -64,9 +64,10 @@ export class YjsRoomClient {
    * Connects to the collaborative Yjs room.
    * Joins as an ephemeral 'ai-agent' peer over WebSocket so presence and CRDT updates
    * broadcast to all connected human clients in real time.
-   * If WebSocket is unreachable, falls back to loading persistent snapshot from PostgreSQL/Blob.
+   * Throws if the room cannot be reached, because edits made offline would never
+   * appear on the users' canvas.
    */
-  public async connect(timeoutMs = 3000): Promise<boolean> {
+  public async connect(timeoutMs = 15000): Promise<void> {
     const token = signRoomToken({
       sub: "ai-agent",
       projectId: this.projectId,
@@ -134,12 +135,24 @@ export class YjsRoomClient {
       );
     }
 
-    // If WebSocket was not connected or room is empty, check if Blob snapshot exists
-    if (!this.isWsConnected || (this.nodesMap.size === 0 && this.edgesMap.size === 0)) {
-      await this.loadDurableSnapshotFallback();
-    }
+    this.assertConnected();
 
-    return this.isWsConnected;
+    // A new room is empty until someone restores the saved canvas
+    if (this.nodesMap.size === 0 && this.edgesMap.size === 0) {
+      await this.loadSavedSnapshot();
+    }
+  }
+
+  /**
+   * Throws unless the room is reachable right now, so that changes can be delivered.
+   */
+  public assertConnected() {
+    if (!this.isWsConnected || !this.provider?.wsconnected) {
+      throw new Error(
+        `AI worker is not connected to the collaboration server at ${this.wsUrl}. ` +
+          "Check that WS_URL points to a server the worker can reach and that ROOM_JWT_SECRET matches."
+      );
+    }
   }
 
   /**
@@ -180,25 +193,17 @@ export class YjsRoomClient {
   public async disconnect(): Promise<void> {
     if (this.provider?.awareness) {
       try {
+        // Keep the final status and message: a failed run must not turn into "completed"
         this.provider.awareness.setLocalStateField("presence", {
+          ...this.provider.awareness.getLocalState()?.presence,
           isThinking: false,
           thinking: false,
           cursor: null,
-          statusMessage: undefined,
-          text: undefined,
-          runId: this.runId,
-          projectId: this.projectId,
-          status: "completed",
           timestamp: Date.now(),
         });
       } catch (e) {
         // ignore
       }
-    }
-
-    // If WebSocket was NOT connected, persist the updated canvas directly to Vercel Blob
-    if (!this.isWsConnected) {
-      await this.persistSnapshotFallback();
     }
 
     // Allow short delay for final Yjs frames to flush
@@ -217,10 +222,9 @@ export class YjsRoomClient {
   }
 
   /**
-   * Offline/Cold-start Fallback: Loads snapshot from Vercel Blob / PostgreSQL
-   * when WebSocket server is not running or room has not yet loaded state.
+   * Loads the saved canvas from Vercel Blob into an empty room.
    */
-  private async loadDurableSnapshotFallback(): Promise<void> {
+  private async loadSavedSnapshot(): Promise<void> {
     try {
       const project = await prisma.project.findUnique({
         where: { id: this.projectId },
@@ -249,38 +253,8 @@ export class YjsRoomClient {
         }, "blob-restore");
       }
     } catch (err) {
-      // Ignore fallback errors
-    }
-  }
-
-  /**
-   * Offline Fallback: Persists canvas to Vercel Blob if no live WebSocket peer was reachable.
-   */
-  private async persistSnapshotFallback(): Promise<void> {
-    if (this.nodesMap.size === 0 && this.edgesMap.size === 0) return;
-    if (!process.env.BLOB_READ_WRITE_TOKEN) return;
-
-    try {
-      const serialized = JSON.stringify({
-        nodes: Array.from(this.nodesMap.values()),
-        edges: Array.from(this.edgesMap.values()),
-      });
-
-      const blobPath = `canvas/${this.projectId}.json`;
-      const blob = await put(blobPath, serialized, {
-        access: "private",
-        token: process.env.BLOB_READ_WRITE_TOKEN,
-        addRandomSuffix: false,
-        allowOverwrite: true,
-        contentType: "application/json",
-      });
-
-      await prisma.project.update({
-        where: { id: this.projectId },
-        data: { canvasJsonPath: blob.url },
-      });
-    } catch (err) {
-      // Ignore fallback save error
+      console.warn("[YjsRoomClient] Could not load the saved canvas:", (err as any)?.message);
+      throw new Error("AI worker could not load the saved canvas");
     }
   }
 }
