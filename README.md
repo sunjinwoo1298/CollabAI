@@ -1,14 +1,16 @@
 # Collaborator AI
 
+[![CI](https://github.com/sunjinwoo1298/CollabAI/actions/workflows/ci.yml/badge.svg)](https://github.com/sunjinwoo1298/CollabAI/actions/workflows/ci.yml)
+
 Collaborator AI is a real-time collaborative system architecture platform that integrates conflict-free replicated data types (CRDTs), high-throughput WebSocket communication, and an autonomous AI design agent. The platform enables distributed engineering teams to design, mutate, and review complex software architectures simultaneously without third-party real-time service dependencies.
 
 ---
 
 ## Key Capabilities
 
-- **Real-Time Canvas Collaboration**: Sub-millisecond peer synchronization using Yjs CRDTs (`nodes` and `edges` maps) and binary `lib0` encoding over custom WebSockets, bypassing vendor lock-in.
-- **Horizontal Scaling via Redis Pub/Sub**: Multi-instance WebSocket backplane for cross-server document synchronization, cursor presence, and ephemeral awareness propagation.
-- **Autonomous AI Architecture Agent**: Durable background task execution powered by Trigger.dev and the Vercel AI SDK (Google Gemini), executing atomic CRDT canvas mutations with real-time awareness and thinking states.
+- **Real-Time Canvas Collaboration**: Live peer synchronization using Yjs CRDTs (`nodes` and `edges` maps) and binary `lib0` encoding over custom WebSockets, bypassing vendor lock-in.
+- **Cross-Server Sync via Redis Pub/Sub**: Multi-instance WebSocket backplane for cross-server document synchronization, cursor presence, and ephemeral awareness propagation.
+- **Autonomous AI Architecture Agent**: Durable background task execution powered by Trigger.dev and the Vercel AI SDK (Groq or Google Gemini), executing atomic CRDT canvas mutations with real-time awareness and thinking states.
 - **Idempotent Room Chat**: Authoritative HTTP/PostgreSQL/Redis message delivery pipeline with client-generated stable IDs, eliminating dual-path race conditions, primary key collisions (`P2002`), and ghost messages under database failures.
 - **Identity & Access Management**: Clerk-authenticated sessions with project-scoped role-based access control (owner vs. collaborator) and short-lived, cryptographically signed room JWTs for WebSocket connections.
 - **Automatic Persistence & Snapshots**: PostgreSQL persistence via Prisma ORM with automated debounced canvas state synchronization and complete chronological history rehydration.
@@ -67,7 +69,7 @@ Collaborator AI is a real-time collaborative system architecture platform that i
 
 3. **AI Task Execution**:
    - Prompts submitted in the workspace sidebar trigger background runs via `tasks.trigger("design-agent", payload)`.
-   - The background worker queries Gemini via the Vercel AI SDK, validates structured architectural mutations via Zod, and connects a headless Yjs client to apply operations in an atomic transaction (`doc.transact(..., "ai-design-agent")`).
+   - The background worker queries Groq (when `GROQ_API_KEY` is set) or Gemini via the Vercel AI SDK, validates structured architectural mutations via Zod, and connects a headless Yjs client to apply operations in an atomic transaction (`doc.transact(..., "ai-design-agent")`).
    - Clients monitor progress via Trigger.dev realtime hooks using cryptographically scoped public tokens.
 
 ---
@@ -85,7 +87,7 @@ Collaborator AI is a real-time collaborative system architecture platform that i
 | **Database & ORM** | PostgreSQL, Prisma ORM 7 | Relational data persistence, schema migrations |
 | **Authentication** | Clerk (@clerk/nextjs) | User authentication, identity verification, RBAC |
 | **Background Jobs** | Trigger.dev v4 (@trigger.dev/sdk) | Durable long-running AI orchestration engine |
-| **AI Synthesis** | Vercel AI SDK, @ai-sdk/google (Gemini) | Architecture planning and structured JSON output |
+| **AI Synthesis** | Vercel AI SDK, @ai-sdk/groq, @ai-sdk/google | Architecture planning and structured JSON output |
 
 ---
 
@@ -109,7 +111,7 @@ Collaborator_AI/
 │   ├── useRoomChat.ts                # Authoritative room chat subscription & send
 │   └── useYjsRoom.ts                 # WebSocket provider lifecycle and awareness
 ├── lib/                              # Core business logic and shared clients
-│   ├── ai/                           # Gemini planner, canvas mutator, Yjs client
+│   ├── ai/                           # AI planner, canvas mutator, Yjs client
 │   ├── prisma.ts                     # Prisma client singleton
 │   └── project-access.ts             # Clerk identity extraction & access control
 ├── prisma/                           # Database schema and migrations
@@ -126,7 +128,7 @@ Collaborator_AI/
 │       ├── redis.ts                  # Redis Pub/Sub manager and caching
 │       ├── room.ts                   # In-memory Yjs room management & deduplication
 │       └── server.ts                 # HTTP upgrade handling & JWT verification
-└── test/                             # Comprehensive automated test suites
+└── test/                             # Test suites and benchmarks
     ├── perf/                         # Performance benchmarks (WS, CRDT, DB, Web)
     ├── canvas-sync.test.ts           # CRDT multi-peer synchronization tests
     ├── chat-durability.test.ts       # Idempotency, duplicate suppression, ghost prevention
@@ -151,8 +153,8 @@ Collaborator_AI/
 Clone the repository and install dependencies:
 
 ```bash
-git clone https://github.com/your-username/collaborator-ai.git
-cd collaborator-ai
+git clone https://github.com/sunjinwoo1298/CollabAI.git
+cd CollabAI
 npm install
 ```
 
@@ -232,30 +234,26 @@ Open `http://localhost:3000` to access the application.
 
 ## Testing & Verification
 
-The repository includes comprehensive automated test suites verifying CRDT synchronization, presence, AI orchestration, and chat delivery durability.
+The test suites cover CRDT synchronization, presence, AI orchestration, and chat delivery.
 
-### Run All Tests
+### Unit Tests
+
+These need no database or external services. CI runs them, with a type check, on every push.
+
+```bash
+npm run typecheck
+npm run test:unit
+```
+
+### Integration Tests
+
+`npm test` runs every suite, and the individual commands below run one each. They need a configured environment, and they **create and delete records in the database set by `DATABASE_URL`**, so use a development database.
 
 ```bash
 npm test
+npm run test:durability   # chat durability and idempotency
+npm run test:ai-chat      # AI sidebar and agent flow
+npm run test:design-api   # design agent API
+npm run test:design-logic # design agent logic
+npm run test:chat         # sidebar chat feed
 ```
-
-### Targeted Test Suites
-
-```bash
-# Run Chat Durability & Idempotency Tests
-npm run test:durability
-
-# Run AI Sidebar & Agent Functional Tests
-npm run test:ai-chat
-
-# Run Real-Time Canvas CRDT Sync Tests
-npm run test:canvas
-
-# Run Presence, Avatar, and Cursor Tests
-npm run test:presence
-
-# Run Design Agent API & Trigger Tests
-npm run test:design-api
-```
-

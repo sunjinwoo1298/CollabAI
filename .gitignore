@@ -41,10 +41,14 @@ yarn-error.log*
 next-env.d.ts
 
 /app/generated/prisma
-test
 current-issues
-.claude
-.windsurf
-.claude-gen
 feature-specs
 .trigger
+
+# local AI coding tool files
+.agents/
+.claude/
+.claude-gen
+.codemaker/
+.gemini/
+.windsurf/
