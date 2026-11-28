@@ -12,7 +12,11 @@ services:
         value: 1234
       - key: NODE_ENV
         value: production
+      # Copy the generated value to the web app and the Trigger.dev worker
       - key: ROOM_JWT_SECRET
         generateValue: true
+      # Required to save chat messages; use the same database as the web app
+      - key: DATABASE_URL
+        sync: false
       - key: REDIS_URL
         sync: false

@@ -1,10 +1,6 @@
 import jwt from "jsonwebtoken";
 import { WsAuthTokenPayload } from "@/types/collaboration";
-
-const JWT_SECRET =
-  process.env.ROOM_JWT_SECRET ||
-  process.env.JWT_SECRET ||
-  "collab-ai-dev-room-jwt-secret-key-change-in-production-32bytes-min";
+import { getRoomJwtSecret } from "./room-secret";
 
 const TOKEN_EXPIRY_SECONDS = 5 * 60; // 5 minutes short-lived token
 
@@ -15,7 +11,7 @@ export function signRoomToken(
   payload: Omit<WsAuthTokenPayload, "iat" | "exp">,
   expiresInSeconds = TOKEN_EXPIRY_SECONDS
 ): string {
-  return jwt.sign(payload, JWT_SECRET, {
+  return jwt.sign(payload, getRoomJwtSecret(), {
     algorithm: "HS256",
     expiresIn: expiresInSeconds,
     issuer: "collaborator-ai-auth",
@@ -27,8 +23,11 @@ export function signRoomToken(
  * Verifies and decodes a Room JWT. Returns the payload or null if invalid/expired.
  */
 export function verifyRoomToken(token: string): WsAuthTokenPayload | null {
+  // Outside the try: a missing secret is a server error, not an invalid token
+  const secret = getRoomJwtSecret();
+
   try {
-    const decoded = jwt.verify(token, JWT_SECRET, {
+    const decoded = jwt.verify(token, secret, {
       algorithms: ["HS256"],
       issuer: "collaborator-ai-auth",
       audience: "collaborator-ai-ws",

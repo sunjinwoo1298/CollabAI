@@ -168,6 +168,14 @@ NEXT_PUBLIC_WS_URL="ws://localhost:1234"
 # Database (PostgreSQL via Prisma)
 DATABASE_URL="postgresql://user:password@localhost:5432/collaborator_ai?sslmode=prefer"
 
+# Room token signing secret (required, no default).
+# Use the same value for the web app, WebSocket server and Trigger.dev worker.
+# Generate one with: node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"
+ROOM_JWT_SECRET=""
+
+# Canvas storage (Vercel Blob)
+BLOB_READ_WRITE_TOKEN="vercel_blob_rw_..."
+
 # Redis Backplane
 REDIS_URL="redis://localhost:6379"
 
@@ -190,10 +198,17 @@ GROQ_API_KEY=" "
 
 ### 3. Database Initialization
 
-Push the Prisma schema to your PostgreSQL database:
+Apply the migrations to your PostgreSQL database:
 
 ```bash
-npx prisma db push
+npx prisma migrate deploy
+```
+
+If the database was previously set up with `prisma db push`, it has no migration history. Mark the first migration as already applied once, then deploy:
+
+```bash
+npx prisma migrate resolve --applied 20260907134825_init
+npx prisma migrate deploy
 ```
 
 ### 4. Running the Development Environment

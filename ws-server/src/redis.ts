@@ -1,8 +1,16 @@
 import Redis from "ioredis";
 import crypto from "crypto";
+import * as Y from "yjs";
 import { RoomChatMessage } from "../../types/collaboration";
 
 export const SERVER_ID = `ws_srv_${crypto.randomUUID()}`;
+
+const CACHE_TTL_SECONDS = 24 * 60 * 60;
+const CACHE_COMPACT_THRESHOLD = 200;
+
+// A set of every Yjs update for the room. Yjs updates can be applied in any
+// order, so several server instances can add to it without overwriting each other.
+const cacheKey = (roomId: string) => `yjs:updates:${roomId}`;
 
 export interface RedisMessage {
   serverId: string;
@@ -164,13 +172,7 @@ export class RedisPubSubManager {
 
     try {
       await this.pubClient.publish(`yjs:room:${roomId}`, JSON.stringify(msg));
-      // Save active room delta / snapshot to Redis cache (24h TTL)
-      await this.pubClient.set(
-        `yjs:cache:${roomId}`,
-        base64Update,
-        "EX",
-        24 * 60 * 60
-      );
+      await this.cacheDocUpdate(roomId, base64Update);
     } catch (err) {
       console.warn(`[Redis] Failed to publish doc update for ${roomId}:`, err);
     }
@@ -225,14 +227,56 @@ export class RedisPubSubManager {
     if (!this.pubClient || !this.isConnected) return null;
 
     try {
-      const cached = await this.pubClient.get(`yjs:cache:${roomId}`);
-      if (cached) {
-        return new Uint8Array(Buffer.from(cached, "base64"));
+      const cached = await this.pubClient.smembers(cacheKey(roomId));
+      if (cached.length > 0) {
+        return this.mergeCachedUpdates(cached);
       }
     } catch (err) {
       console.warn(`[Redis] Failed to get cached state for ${roomId}:`, err);
     }
     return null;
+  }
+
+  /**
+   * Adds an update to the room cache and refreshes its 24h TTL.
+   */
+  private async cacheDocUpdate(roomId: string, base64Update: string) {
+    if (!this.pubClient) return;
+
+    const key = cacheKey(roomId);
+    await this.pubClient.sadd(key, base64Update);
+    await this.pubClient.expire(key, CACHE_TTL_SECONDS);
+
+    if ((await this.pubClient.scard(key)) > CACHE_COMPACT_THRESHOLD) {
+      await this.compactCache(key);
+    }
+  }
+
+  /**
+   * Replaces the cached updates with one merged update. Only the entries that
+   * were merged are removed, so updates added meanwhile are preserved.
+   */
+  private async compactCache(key: string) {
+    if (!this.pubClient) return;
+
+    const entries = await this.pubClient.smembers(key);
+    if (entries.length < 2) return;
+
+    const merged = Buffer.from(this.mergeCachedUpdates(entries)).toString("base64");
+    const obsolete = entries.filter((entry) => entry !== merged);
+
+    await this.pubClient
+      .multi()
+      .sadd(key, merged)
+      .srem(key, ...obsolete)
+      .expire(key, CACHE_TTL_SECONDS)
+      .exec();
+  }
+
+  private mergeCachedUpdates(entries: string[]): Uint8Array {
+    return Y.mergeUpdates(
+      entries.map((entry) => new Uint8Array(Buffer.from(entry, "base64")))
+    );
   }
 }
 

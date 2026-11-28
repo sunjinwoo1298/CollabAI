@@ -70,6 +70,8 @@ export class CollaborativeRoom {
     this.doc.getMap("nodes");
     this.doc.getMap("edges");
 
+    // Listen before the async setup so that early client updates are not missed
+    this.registerListeners();
     this.init();
   }
 
@@ -127,8 +129,10 @@ export class CollaborativeRoom {
         }
       }
     );
+  }
 
-    // 3. Document update listener (CRDT mutations)
+  private registerListeners() {
+    // Document update listener (CRDT mutations)
     this.doc.on("update", (update: Uint8Array, origin: any) => {
       // Broadcast to local clients (except if originated from this conn, syncProtocol handles it)
       const encoder = encoding.createEncoder();
@@ -144,7 +148,7 @@ export class CollaborativeRoom {
       }
     });
 
-    // 4. Awareness update listener (Ephemeral cursors & presence)
+    // Awareness update listener (Ephemeral cursors & presence)
     this.awareness.on(
       "update",
       ({ added, updated, removed }: { added: number[]; updated: number[]; removed: number[] }, origin: any) => {

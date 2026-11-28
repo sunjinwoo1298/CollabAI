@@ -5,6 +5,10 @@ import { WebSocketServer, WebSocket } from "ws";
 import { validateWsToken } from "./auth";
 import { CollaborativeRoom } from "./room";
 import { SERVER_ID } from "./redis";
+import { getRoomJwtSecret } from "../../lib/room-secret";
+
+// Fail at startup rather than rejecting every connection later
+getRoomJwtSecret();
 
 const PORT = parseInt(process.env.PORT || process.env.WS_PORT || "1234", 10);
 const HOST = process.env.HOST || "0.0.0.0";
