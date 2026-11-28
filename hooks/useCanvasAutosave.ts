@@ -25,6 +25,15 @@ export interface UseCanvasAutosaveResult {
   saveNow: () => Promise<boolean>;
 }
 
+/**
+ * Whether this browser should save after a document change. The user who made an
+ * edit saves it, so one edit is not saved by every open browser. AI changes have
+ * no browser of their own (they also record an "ai-runs" entry), so all save them.
+ */
+export function isOwnOrAiChange(transaction: Y.Transaction, aiRuns: Y.Map<unknown>): boolean {
+  return transaction.local || transaction.changed.has(aiRuns as any);
+}
+
 export function useCanvasAutosave({
   projectId,
   doc,
@@ -158,10 +167,14 @@ export function useCanvasAutosave({
   useEffect(() => {
     isMountedRef.current = true;
 
+    const aiRuns = doc.getMap("ai-runs");
+
     // Handler for doc updates
     const handleDocUpdate = (
       _update: Uint8Array,
-      origin: string | object | null | undefined
+      origin: string | object | null | undefined,
+      _doc: Y.Doc,
+      transaction: Y.Transaction
     ) => {
       // 1. Keep autosave strictly disabled until initial restoration is finished or if autosave is disabled
       if (!isReady || disabled || !isAutosaveEnabled) return;
@@ -171,7 +184,14 @@ export function useCanvasAutosave({
         return;
       }
 
-      // 3. Trigger debounced autosave for meaningful changes
+      // 3. Other users save their own edits. If one arrives while this browser is
+      // saving, save again so that the older snapshot cannot be the last one stored.
+      if (!isOwnOrAiChange(transaction, aiRuns)) {
+        if (isSavingRef.current) savePendingRef.current = true;
+        return;
+      }
+
+      // 4. Trigger debounced autosave for meaningful changes
       scheduleAutosave();
     };
 

@@ -1,12 +1,8 @@
-import { auth, currentUser } from "@clerk/nextjs/server";
+import { auth } from "@clerk/nextjs/server";
 import { prisma } from "@/lib/prisma";
+import { ClerkIdentity, loadClerkIdentity } from "@/lib/clerk-identity";
 
-export interface ClerkIdentity {
-  userId: string;
-  email: string | null;
-  emails: string[];
-  name: string | null;
-}
+export type { ClerkIdentity };
 
 export interface ProjectAccessResult {
   authenticated: boolean;
@@ -32,29 +28,7 @@ export async function getCurrentUserIdentity(): Promise<ClerkIdentity | null> {
   if (!userId) return null;
 
   try {
-    const user = await currentUser();
-    const primaryEmail =
-      user?.emailAddresses?.find((e) => e.id === user?.primaryEmailAddressId)?.emailAddress ||
-      user?.emailAddresses?.[0]?.emailAddress ||
-      null;
-
-    const emails =
-      user?.emailAddresses
-        ?.map((e) => e.emailAddress.toLowerCase().trim())
-        .filter(Boolean) || [];
-
-    const displayName =
-      user?.fullName ||
-      [user?.firstName, user?.lastName].filter(Boolean).join(" ") ||
-      primaryEmail?.split("@")[0] ||
-      null;
-
-    return {
-      userId,
-      email: primaryEmail,
-      emails,
-      name: displayName,
-    };
+    return await loadClerkIdentity(userId);
   } catch (error) {
     console.error("Failed to get current user identity from Clerk:", error);
     return {
@@ -62,6 +36,7 @@ export async function getCurrentUserIdentity(): Promise<ClerkIdentity | null> {
       email: null,
       emails: [],
       name: null,
+      imageUrl: "",
     };
   }
 }

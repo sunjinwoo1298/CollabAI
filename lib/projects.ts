@@ -1,4 +1,5 @@
-import { auth, currentUser } from "@clerk/nextjs/server";
+import { auth } from "@clerk/nextjs/server";
+import { loadClerkIdentity } from "@/lib/clerk-identity";
 import { prisma } from "@/lib/prisma";
 import { Project } from "@/types/project";
 
@@ -53,11 +54,7 @@ export async function getEditorProjects(): Promise<EditorProjectsData> {
   }
 
   try {
-    const user = await currentUser();
-    const userEmails =
-      user?.emailAddresses
-        ?.map((e) => e.emailAddress.toLowerCase().trim())
-        .filter(Boolean) || [];
+    const { emails: userEmails } = await loadClerkIdentity(userId);
 
     const [ownedDbProjects, sharedDbProjects] = await Promise.all([
       prisma.project.findMany({

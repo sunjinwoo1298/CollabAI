@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
-import { auth, currentUser } from "@clerk/nextjs/server";
+import { auth } from "@clerk/nextjs/server";
+import { loadClerkIdentity } from "@/lib/clerk-identity";
 import { prisma } from "@/lib/prisma";
 import { getDeterministicColor } from "@/lib/collaboration-color";
 import { signRoomToken } from "@/lib/room-jwt";
@@ -51,15 +52,11 @@ export async function POST(req: NextRequest) {
     }
 
     // 4. Check Membership (Owner or Collaborator)
-    const user = await currentUser();
-    const emails =
-      user?.emailAddresses
-        ?.map((e) => e.emailAddress.toLowerCase().trim())
-        .filter(Boolean) || [];
+    const identity = await loadClerkIdentity(userId);
 
     const isOwner = project.ownerId === userId;
     const isCollaborator = project.collaborators.some((c) =>
-      emails.includes(c.email.toLowerCase().trim())
+      identity.emails.includes(c.email.toLowerCase().trim())
     );
 
     if (!isOwner && !isCollaborator) {
@@ -73,13 +70,9 @@ export async function POST(req: NextRequest) {
     const role: CollaborationRole = isOwner ? "owner" : "collaborator";
 
     // 6. User Metadata & Deterministic Color
-    const displayName =
-      user?.fullName ||
-      [user?.firstName, user?.lastName].filter(Boolean).join(" ") ||
-      user?.emailAddresses?.[0]?.emailAddress?.split("@")[0] ||
-      "Anonymous User";
+    const displayName = identity.name || "Anonymous User";
 
-    const avatar = user?.imageUrl || "";
+    const avatar = identity.imageUrl;
     const color = getDeterministicColor(userId);
 
     const userMeta: UserMeta = {
